@@ -83,6 +83,17 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
 .menu-left,.menu-right{background:var(--card);border:2px solid var(--ink);border-radius:16px;padding:18px}
 .sub,.ingame-combo-wrap{white-space:nowrap}
 #exitHudBtn{flex:none}
+.level-pick{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:6px}
+.level-btn{padding:6px 4px}
+.level-btn.active{background:#ffd76a;box-shadow:inset 0 -3px 0 var(--ink)}
+.stars{text-align:center}
+.star-row{display:flex;justify-content:center;align-items:flex-end;gap:8px}
+.star-row svg{width:54px;height:54px;overflow:visible;stroke:var(--ink);stroke-width:4;stroke-linejoin:round}
+.star-row svg:nth-child(2){width:70px;height:70px}
+.star-row svg.on{fill:#ffd76a;animation:star-pop .45s cubic-bezier(.3,1.7,.5,1) both}
+.star-row svg.off{fill:#e4dde2}
+#starNext{font-size:14px;opacity:.7}
+@keyframes star-pop{from{transform:scale(0) rotate(-60deg)}to{transform:scale(1) rotate(0)}}
 </style>
 </head>
 <body>
@@ -96,6 +107,11 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
       <label>Tên của bạn<input id="playerNameInput" class="name-input" type="text" maxlength="12"></label>
     </div>
     <div class="menu-right">
+      <div class="level-pick" id="levelPick" role="group" aria-label="Độ khó">
+        <button type="button" class="btn level-btn" data-level="easy">Dễ</button>
+        <button type="button" class="btn level-btn" data-level="medium">Trung bình</button>
+        <button type="button" class="btn level-btn" data-level="hard">Khó</button>
+      </div>
       <button type="button" class="btn mode-card" data-mode="30s"><span>30 giây</span><span class="mode-best" id="best-30s">Kỷ lục: 0</span></button>
       <button type="button" class="btn mode-card" data-mode="45s"><span>45 giây</span><span class="mode-best" id="best-45s">Kỷ lục: 0</span></button>
       <button type="button" class="btn mode-card" data-mode="60s"><span>1 phút</span><span class="mode-best" id="best-60s">Kỷ lục: 0</span></button>
@@ -146,6 +162,11 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
 <div id="mRes" class="modal-backdrop hidden"><div class="modal-card">
   <h3 class="modal-title" id="resTitle"></h3>
   <p id="newRecordBadge" class="hidden">Kỷ lục mới của bạn.</p>
+  <div class="stars">
+    <div class="star-row" id="starRow" role="img"></div>
+    <div id="starLabel"></div>
+    <div id="starNext"></div>
+  </div>
   <div class="stats-box">
     <div class="stat-item"><span>Điểm</span><strong id="resScore">0</strong></div>
     <div class="stat-item"><span>Số tầng</span><strong id="resFloors">0</strong></div>
@@ -160,6 +181,11 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
 
 <div id="mLB" class="modal-backdrop hidden"><div class="modal-card">
   <h3 class="modal-title">Bảng xếp hạng</h3>
+  <div class="lb-tabs" id="lbLevels">
+    <button type="button" class="lb-tab lv" data-level="easy">Dễ</button>
+    <button type="button" class="lb-tab lv" data-level="medium">Trung bình</button>
+    <button type="button" class="lb-tab lv" data-level="hard">Khó</button>
+  </div>
   <div class="lb-tabs" id="lbTabs">
     <button type="button" class="lb-tab" data-tab="30s">30 giây</button>
     <button type="button" class="lb-tab" data-tab="45s">45 giây</button>
@@ -428,10 +454,46 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
   const colorOf = floors => (1 + Math.floor(floors / 5)) % 5;
   const randRow = () => 1 + Math.floor(Math.random() * 3);
 
+  // speed: tốc độ cẩu, angle: biên độ lắc, perfect/allow: độ rộng vùng "hoàn hảo" / vùng còn đậu được
+  const LEVELS = {
+    easy:   { label: 'Dễ',         speed: 1,    angle: 1,    perfect: 0.14, allow: 0.56, combo: 4.5, star: 1 },
+    medium: { label: 'Trung bình', speed: 1.25, angle: 1.1,  perfect: 0.11, allow: 0.47, combo: 3.8, star: 0.8 },
+    hard:   { label: 'Khó',        speed: 1.5,  angle: 1.18, perfect: 0.08, allow: 0.38, combo: 3.2, star: 0.6 }
+  };
+  let currentLevel = Store.get(GAME_KEY + '_level', 'easy');
+  if (!LEVELS[currentLevel]) currentLevel = 'easy';
+  let lbLevel = currentLevel;
+  // Dễ dùng khóa cũ để giữ nguyên điểm đã lưu
+  const boardKey = (mode, level) => level === 'easy' ? mode : mode + '_' + level;
+
+  // Mốc [2 sao, 3 sao] ở mức Dễ; mức khó hơn thì mốc thấp hơn
+  const STAR_MARKS = { '30s': [400, 1500], '45s': [700, 2600], '60s': [900, 3800], classic: [700, 2500] };
+  const STAR_PATH = 'M32 5l8 16.5 18 2.6-13 12.7 3.1 18L32 46.3 15.9 54.8l3.1-18L6 24.1l18-2.6z';
+  function showStars(mode, level, score) {
+    const [two, three] = STAR_MARKS[mode].map(v => Math.round(v * LEVELS[level].star / 10) * 10);
+    const n = score >= three ? 3 : score >= two ? 2 : 1;
+    const row = document.getElementById('starRow');
+    row.innerHTML = [1, 2, 3].map(i =>
+      `<svg viewBox="0 0 64 64" class="${i <= n ? 'on' : 'off'}" style="animation-delay:${i * 0.18}s"><path d="${STAR_PATH}"/></svg>`).join('');
+    row.setAttribute('aria-label', n + ' trên 3 sao');
+    document.getElementById('starLabel').textContent = ['Cố lên nhé!', 'Khá lắm!', 'Xuất sắc!'][n - 1];
+    document.getElementById('starNext').textContent = n === 3 ? '' : `Thêm ${(n === 1 ? two : three) - score} điểm để được ${n + 1} sao`;
+  }
+  function setLevel(level) {
+    currentLevel = lbLevel = level;
+    Store.set(GAME_KEY + '_level', level);
+    document.querySelectorAll('.level-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.level === level);
+      b.setAttribute('aria-pressed', b.dataset.level === level);
+    });
+    refreshMenuBests();
+  }
+
   function createGameState(mode) {
     const duration = mode === 'classic' ? Infinity : parseInt(mode, 10);
     return {
       mode,
+      level: currentLevel,
       duration,
       t: duration,
       over: false,
@@ -442,7 +504,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
       lives: mode === 'classic' ? 3 : Infinity,
       combo: 0,
       comboTimer: 0,
-      maxComboTime: 4.5,
+      maxComboTime: LEVELS[currentLevel].combo,
       cameraY: 0,
       cameraX: 0,
       time: 0,
@@ -588,7 +650,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     const pivotX = state.cameraX;
     const pivotY = state.cameraY - 60;
     const ropeLen = h * (h > w ? 0.45 : 0.42) - bh + 60;
-    const maxAngle = Math.min(0.46, 0.36 + state.floors * 0.006);
+    const maxAngle = Math.min(0.46, 0.36 + state.floors * 0.006) * LEVELS[state.level].angle;
     const angle = Math.sin(state.swayTime) * maxAngle;
     const angVel = Math.cos(state.swayTime) * maxAngle * state.swingSpeed;
 
@@ -647,11 +709,11 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     }
 
     const absDx = Math.abs(dx);
-    const maxAllowed = topBlock.w * 0.56;
+    const maxAllowed = topBlock.w * LEVELS[G.level].allow;
 
     if (absDx <= maxAllowed) {
       // Successful stack!
-      const isPerfect = absDx <= fb.w * 0.14;
+      const isPerfect = absDx <= fb.w * LEVELS[G.level].perfect;
       if (isPerfect) {
         fb.x = topX; // Snap cleanly on perfect
         G.combo++;
@@ -805,7 +867,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     // 4. Crane swing speed (scales gently with floors)
     const baseSpeed = 2.05 + Math.min(2.1, G.floors * 0.045);
     const speedMult = G.activeBoosters.freeze > 0 ? 0.42 : 1.0;
-    G.swingSpeed = baseSpeed * speedMult;
+    G.swingSpeed = baseSpeed * speedMult * LEVELS[G.level].speed;
     G.swayTime += dt * G.swingSpeed;
     G.time += dt;
     G.cooldown = Math.max(0, G.cooldown - dt);
@@ -1051,7 +1113,8 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
 
   function recordScore(state) {
     if (!state || state.score <= 0) return { rank: null, isNewRecord: false };
-    const arr = leaderboards[state.mode] || [];
+    const key = boardKey(state.mode, state.level);
+    const arr = leaderboards[key] || [];
     const prevBest = arr.length > 0 ? arr[0].s : 0;
     const isNewRecord = state.score > prevBest;
 
@@ -1068,11 +1131,11 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     });
 
     arr.sort((a, b) => (b.s - a.s) || (a.id > b.id ? 1 : -1));
-    leaderboards[state.mode] = arr.slice(0, 10);
+    leaderboards[key] = arr.slice(0, 10);
     saveLB();
     refreshMenuBests();
 
-    const rankIdx = leaderboards[state.mode].findIndex(x => x.id === id);
+    const rankIdx = leaderboards[key].findIndex(x => x.id === id);
     return { rank: rankIdx >= 0 ? rankIdx + 1 : null, isNewRecord };
   }
 
@@ -1095,6 +1158,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     const run = G;
     const { rank, isNewRecord } = recordScore(G);
     document.getElementById('resScore').textContent = G.score;
+    showStars(G.mode, G.level, G.score);
     document.getElementById('resFloors').textContent = G.floors;
     document.getElementById('resRank').textContent = rank ? `#${rank}` : '-';
 
@@ -1102,7 +1166,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
     badge.classList.toggle('hidden', !isNewRecord);
 
     const title = document.getElementById('resTitle');
-    title.textContent = G.mode === 'classic' ? 'Hết mạng' : 'Hết giờ';
+    title.textContent = (G.mode === 'classic' ? 'Hết mạng' : 'Hết giờ') + ' · ' + LEVELS[G.level].label;
 
     setTimeout(() => {
       if (G === run) document.getElementById('mRes').classList.remove('hidden');
@@ -1173,11 +1237,12 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
   /* ================= 9. LEADERBOARD RENDERING ================= */
   function renderLeaderboard(tab) {
     currentLbTab = tab;
-    document.querySelectorAll('.lb-tab').forEach(btn => {
+    document.querySelectorAll('.lb-tab[data-tab]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tab);
     });
 
-    const rows = leaderboards[tab] || [];
+    document.querySelectorAll('.lv').forEach(b => b.classList.toggle('active', b.dataset.level === lbLevel));
+    const rows = leaderboards[boardKey(tab, lbLevel)] || [];
     const listEl = document.getElementById('lbList');
     if (rows.length === 0) {
       listEl.innerHTML = `<div class="lb-empty">Chưa có kỷ lục nào ở chế độ này. Chơi một ván để ghi điểm.</div>`;
@@ -1208,7 +1273,8 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
 
   function refreshMenuBests() {
     MODES.forEach(m => {
-      const top = (leaderboards[m] && leaderboards[m][0]) ? leaderboards[m][0].s : 0;
+      const list = leaderboards[boardKey(m, currentLevel)];
+      const top = list && list[0] ? list[0].s : 0;
       const el = document.getElementById('best-' + m);
       if (el) el.textContent = 'Kỷ lục: ' + top;
     });
@@ -1298,6 +1364,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
   });
   document.getElementById('btnResLb').addEventListener('click', () => {
     const mode = G ? G.mode : '60s';
+    if (G) lbLevel = G.level;
     hideAllModals();
     renderLeaderboard(mode);
     document.getElementById('mLB').classList.remove('hidden');
@@ -1308,6 +1375,7 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
   document.getElementById('openLbBtn').addEventListener('click', () => {
     AudioSys.init();
     AudioSys.click();
+    lbLevel = currentLevel;
     renderLeaderboard(currentLbTab);
     document.getElementById('mLB').classList.remove('hidden');
   });
@@ -1318,15 +1386,18 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
       document.getElementById('mRes').classList.remove('hidden');
     }
   });
-  document.querySelectorAll('.lb-tab').forEach(tab => {
+  document.querySelectorAll('.level-btn').forEach(b => b.addEventListener('click', () => { AudioSys.init(); AudioSys.click(); setLevel(b.dataset.level); }));
+  document.querySelectorAll('.lv').forEach(b => b.addEventListener('click', () => { AudioSys.click(); lbLevel = b.dataset.level; renderLeaderboard(currentLbTab); }));
+  setLevel(currentLevel);
+  document.querySelectorAll('.lb-tab[data-tab]').forEach(tab => {
     tab.addEventListener('click', () => {
       AudioSys.click();
       renderLeaderboard(tab.dataset.tab);
     });
   });
   document.getElementById('btnClearLb').addEventListener('click', () => {
-    if (confirm(`Xóa toàn bộ điểm chế độ ${currentLbTab} trên thiết bị này?`)) {
-      leaderboards[currentLbTab] = [];
+    if (confirm(`Xóa toàn bộ điểm chế độ ${currentLbTab} (mức ${LEVELS[lbLevel].label}) trên thiết bị này?`)) {
+      leaderboards[boardKey(currentLbTab, lbLevel)] = [];
       saveLB();
       refreshMenuBests();
       renderLeaderboard(currentLbTab);
