@@ -1476,5 +1476,34 @@ body.force-landscape .menu-wrap{grid-template-columns:1fr 1fr;gap:20px}
   requestAnimationFrame(gameLoop);
 })();
 </script>
+<script>
+/* Fit màn hình: nội dung menu/bảng thu nhỏ vừa khung nhìn, không phải kéo lên xuống */
+(function(){
+  var T=[["#menu", ".menu-wrap"], [".modal-backdrop", null]];
+  function fit(){
+    T.forEach(function(t){
+      document.querySelectorAll(t[0]||t[1]).forEach(function(n){
+        var c=t[0]?n:n.parentElement, w=t[0]?(t[1]?n.querySelector(t[1]):n.firstElementChild):n;
+        if(!c||!w||!c.getClientRects().length)return;
+        w.style.transform='';w.style.maxHeight='';w.style.overflow='';
+        var cs=getComputedStyle(c),ws=getComputedStyle(w);
+        var pad=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+8;
+        var avail=c.clientHeight-pad;
+        var h=Math.max(w.offsetHeight,w.scrollHeight)+parseFloat(ws.marginTop)+parseFloat(ws.marginBottom);
+        if(avail>0&&h>avail+1){
+          var z=Math.max(.4,avail/h);
+          w.style.maxHeight='none';w.style.overflow='visible';
+          w.style.transformOrigin='50% 0';w.style.transform='scale('+z+')';
+          var dy=c.getBoundingClientRect().top+parseFloat(cs.paddingTop)+4-w.getBoundingClientRect().top;
+          w.style.transform='translateY('+dy+'px) scale('+z+')';
+          c.style.overflowY='hidden';c.scrollTop=0;c.dataset.fit=1;
+        }else if(c.dataset.fit){c.style.overflowY='';delete c.dataset.fit;}
+      });
+    });
+  }
+  addEventListener('resize',fit);addEventListener('orientationchange',fit);
+  setInterval(fit,400);fit();
+})();
+</script>
 </body>
 </html>
